@@ -85,11 +85,16 @@ ApplicationWindow {
     ScrollView {
         anchors.fill: parent
         contentWidth: availableWidth
+        clip: true
 
-        ColumnLayout {
-            width: parent.width
-            spacing: 16
+        Pane {
+            width: root.width
             padding: 16
+            background: null
+
+            ColumnLayout {
+                width: parent.availableWidth
+                spacing: 16
 
             // Drive
             GroupBox {
@@ -309,6 +314,7 @@ ApplicationWindow {
                     onClicked: drone.requestTelemetry()
                 }
                 Item { Layout.fillWidth: true }
+            }
             }
         }
     }
