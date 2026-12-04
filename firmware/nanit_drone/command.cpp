@@ -3,6 +3,8 @@
 #include "motors.h"
 #include "sensors.h"
 #include <Servo.h>
+#include <stdio.h>
+#include <string.h>
 
 extern Servo g_servo;
 extern uint8_t g_servoAngle;
@@ -11,20 +13,69 @@ extern bool g_buzzerOn;
 
 static String g_usbBuf;
 static String g_espBuf;
+static char g_frame[96];
+
+// Serial3 TX can stall when ESP-12F is unpowered or TX/RX conflict.
+// HardwareSerial::println then fills the 64-byte buffer and blocks forever
+// inside write(), freezing motors + USB. Never wait on ESP_SERIAL.
+static void writeEspNonBlocking(const char *line) {
+  while (*line) {
+    if (ESP_SERIAL.availableForWrite() <= 0) return;
+    ESP_SERIAL.write((uint8_t)*line++);
+  }
+  if (ESP_SERIAL.availableForWrite() > 0) ESP_SERIAL.write('\n');
+}
 
 void commandBroadcast(const String &line) {
   USB_SERIAL.println(line);
-  ESP_SERIAL.println(line);
+  writeEspNonBlocking(line.c_str());
+}
+
+static void reply(Stream &io, const char *line) {
+  if (&io == &ESP_SERIAL) writeEspNonBlocking(line);
+  else io.println(line);
 }
 
 static void reply(Stream &io, const String &line) {
-  io.println(line);
+  reply(io, line.c_str());
 }
 
 static void setBuzzer(bool on) {
   g_buzzerOn = on;
   digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
   if (!on) g_buzzerUntil = 0;
+}
+
+static void emitDiag(Stream &io) {
+  snprintf(g_frame, sizeof(g_frame),
+           "DIAG,en=%u,fail=%u,M1A=%u,M1B=%u,M2A=%u,M2B=%u,mpu=%u,us=%d,ver=%u",
+           (unsigned)digitalRead(MOTOR_ENABLE),
+           (unsigned)digitalRead(MOTOR_FAIL),
+           (unsigned)MOTOR1_A, (unsigned)MOTOR1_B,
+           (unsigned)MOTOR2_A, (unsigned)MOTOR2_B,
+           sensorsMpuOk() ? 1u : 0u,
+           (int)sensorsCachedUsCm(),
+           (unsigned)(getBoardVersion() >= Version(3, 1) ? 31 : 20));
+  reply(io, g_frame);
+}
+
+static void motorsHardwareTest(Stream &io) {
+  // Full digital HIGH like Nanit_TEST — proves wiring without PWM
+  digitalWrite(MOTOR_ENABLE, HIGH);
+  digitalWrite(MOTOR1_A, HIGH);
+  digitalWrite(MOTOR1_B, LOW);
+  digitalWrite(MOTOR2_A, HIGH);
+  digitalWrite(MOTOR2_B, LOW);
+  reply(io, "OK,MOTORS_TEST,FWD_DIGITAL");
+  delay(400);
+  digitalWrite(MOTOR1_A, LOW);
+  digitalWrite(MOTOR1_B, HIGH);
+  digitalWrite(MOTOR2_A, LOW);
+  digitalWrite(MOTOR2_B, HIGH);
+  reply(io, "OK,MOTORS_TEST,REV_DIGITAL");
+  delay(400);
+  motorsStop();
+  reply(io, "OK,MOTORS_TEST,DONE");
 }
 
 static void handleLine(Stream &io, DroneConfig &cfg, String line) {
@@ -46,11 +97,18 @@ static void handleLine(Stream &io, DroneConfig &cfg, String line) {
     return;
   }
   if (line.equalsIgnoreCase("INFO")) {
-    reply(io, String("INFO,nanit-drone,") + FIRMWARE_VERSION);
+    reply(io, "INFO,nanit-drone," FIRMWARE_VERSION);
+    return;
+  }
+  if (line.equalsIgnoreCase("DIAG")) {
+    emitDiag(io);
+    return;
+  }
+  if (line.equalsIgnoreCase("MOTORS_TEST")) {
+    motorsHardwareTest(io);
     return;
   }
 
-  // M,<L>,<R>
   if (line.startsWith("M,") || line.startsWith("m,")) {
     int c1 = line.indexOf(',');
     int c2 = line.indexOf(',', c1 + 1);
@@ -62,7 +120,7 @@ static void handleLine(Stream &io, DroneConfig &cfg, String line) {
     int16_t right = (int16_t)line.substring(c2 + 1).toInt();
 
     if (cfg.usStopCm > 0) {
-      int16_t d = sensorsReadUltrasonicCm();
+      int16_t d = sensorsCachedUsCm();
       if (d > 0 && d < cfg.usStopCm && (left > 0 || right > 0)) {
         motorsStop();
         reply(io, "OK,US_STOP");
@@ -74,25 +132,20 @@ static void handleLine(Stream &io, DroneConfig &cfg, String line) {
     return;
   }
 
-  // S,<angle>
   if (line.startsWith("S,") || line.startsWith("s,")) {
-    int angle = line.substring(2).toInt();
-    angle = constrain(angle, 0, 180);
+    int angle = constrain(line.substring(2).toInt(), 0, 180);
     g_servoAngle = (uint8_t)angle;
     g_servo.write(g_servoAngle);
     reply(io, "OK,S");
     return;
   }
 
-  // B,<0|1>
   if (line.startsWith("B,") || line.startsWith("b,")) {
-    int st = line.substring(2).toInt();
-    setBuzzer(st != 0);
+    setBuzzer(line.substring(2).toInt() != 0);
     reply(io, "OK,B");
     return;
   }
 
-  // BEEP,<ms>
   if (line.startsWith("BEEP,") || line.startsWith("beep,")) {
     unsigned long ms = (unsigned long)line.substring(5).toInt();
     if (ms < 1) ms = 1;
@@ -103,7 +156,6 @@ static void handleLine(Stream &io, DroneConfig &cfg, String line) {
     return;
   }
 
-  // CFG,<key>,<value>
   if (line.startsWith("CFG,") || line.startsWith("cfg,")) {
     int c1 = line.indexOf(',');
     int c2 = line.indexOf(',', c1 + 1);
@@ -117,28 +169,33 @@ static void handleLine(Stream &io, DroneConfig &cfg, String line) {
 
     if (key == "US_STOP") {
       cfg.usStopCm = (int16_t)constrain(val, 0, 200);
-      reply(io, String("CFG,US_STOP,") + cfg.usStopCm);
+      snprintf(g_frame, sizeof(g_frame), "CFG,US_STOP,%d", (int)cfg.usStopCm);
+      reply(io, g_frame);
     } else if (key == "LINE_TH") {
       cfg.lineTh = (int)constrain(val, 0, 1023);
       sensorsSetLineThreshold(cfg.lineTh);
-      reply(io, String("CFG,LINE_TH,") + cfg.lineTh);
+      snprintf(g_frame, sizeof(g_frame), "CFG,LINE_TH,%d", cfg.lineTh);
+      reply(io, g_frame);
     } else if (key == "LIGHT_TH") {
       cfg.lightTh = (int)constrain(val, 0, 1023);
       sensorsSetLightThreshold(cfg.lightTh);
-      reply(io, String("CFG,LIGHT_TH,") + cfg.lightTh);
+      snprintf(g_frame, sizeof(g_frame), "CFG,LIGHT_TH,%d", cfg.lightTh);
+      reply(io, g_frame);
     } else if (key == "IR_EN") {
       cfg.irEnabled = (val != 0);
-      reply(io, String("CFG,IR_EN,") + (cfg.irEnabled ? 1 : 0));
+      snprintf(g_frame, sizeof(g_frame), "CFG,IR_EN,%d", cfg.irEnabled ? 1 : 0);
+      reply(io, g_frame);
     } else if (key == "TELEM") {
       cfg.telemMs = (uint16_t)constrain(val, 50, 2000);
-      reply(io, String("CFG,TELEM,") + cfg.telemMs);
+      snprintf(g_frame, sizeof(g_frame), "CFG,TELEM,%u", (unsigned)cfg.telemMs);
+      reply(io, g_frame);
     } else {
-      reply(io, "ERR,unknown_cfg," + key);
+      reply(io, "ERR,unknown_cfg");
     }
     return;
   }
 
-  reply(io, "ERR,unknown," + line);
+  reply(io, "ERR,unknown");
 }
 
 static void pollBuf(Stream &io, String &buf, DroneConfig &cfg) {
@@ -148,9 +205,10 @@ static void pollBuf(Stream &io, String &buf, DroneConfig &cfg) {
     if (c == '\n') {
       handleLine(io, cfg, buf);
       buf = "";
+    } else if (buf.length() < 120) {
+      buf += c;
     } else {
-      if (buf.length() < 120) buf += c;
-      else buf = "";
+      buf = "";
     }
   }
 }
@@ -161,8 +219,8 @@ void commandBegin(DroneConfig &cfg) {
   cfg.lineTh = DEFAULT_LINE_TH;
   cfg.lightTh = DEFAULT_LIGHT_TH;
   cfg.irEnabled = true;
-  g_usbBuf.reserve(128);
-  g_espBuf.reserve(128);
+  g_usbBuf.reserve(64);
+  g_espBuf.reserve(64);
 }
 
 void commandPollStream(Stream &io, DroneConfig &cfg) {
@@ -170,39 +228,30 @@ void commandPollStream(Stream &io, DroneConfig &cfg) {
   else pollBuf(io, g_espBuf, cfg);
 }
 
-static String buildTelemetryFrame(const DroneConfig &cfg) {
+static void fillTelemetry(const DroneConfig &cfg) {
   SensorSnapshot s;
-  sensorsReadAll(s);
+  sensorsReadFast(s);
   if (!cfg.irEnabled) s.ir = 0;
 
-  String frame = "T,";
-  frame += s.usCm; frame += ',';
-  frame += s.lineLA; frame += ',';
-  frame += s.lineLD; frame += ',';
-  frame += s.lineRA; frame += ',';
-  frame += s.lineRD; frame += ',';
-  frame += s.lightA; frame += ',';
-  frame += s.lightD; frame += ',';
-  frame += s.ir; frame += ',';
-  frame += s.ax; frame += ',';
-  frame += s.ay; frame += ',';
-  frame += s.az; frame += ',';
-  frame += s.gx; frame += ',';
-  frame += s.gy; frame += ',';
-  frame += s.gz; frame += ',';
-  frame += s.tempCx10; frame += ',';
-  frame += g_servoAngle; frame += ',';
-  frame += motorsLeft(); frame += ',';
-  frame += motorsRight();
-  return frame;
+  snprintf(g_frame, sizeof(g_frame),
+           "T,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u,%d,%d",
+           (int)s.usCm,
+           s.lineLA, s.lineLD, s.lineRA, s.lineRD,
+           s.lightA, s.lightD, s.ir,
+           (int)s.ax, (int)s.ay, (int)s.az,
+           (int)s.gx, (int)s.gy, (int)s.gz,
+           (int)s.tempCx10,
+           (unsigned)g_servoAngle,
+           (int)motorsLeft(), (int)motorsRight());
 }
 
 void commandEmitTelemetry(Stream &io, const DroneConfig &cfg) {
-  reply(io, buildTelemetryFrame(cfg));
+  fillTelemetry(cfg);
+  reply(io, g_frame);
 }
 
 void commandEmitTelemetryBoth(const DroneConfig &cfg) {
-  const String frame = buildTelemetryFrame(cfg);
-  USB_SERIAL.println(frame);
-  ESP_SERIAL.println(frame);
+  fillTelemetry(cfg);
+  USB_SERIAL.println(g_frame);
+  writeEspNonBlocking(g_frame);
 }

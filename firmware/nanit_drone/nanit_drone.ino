@@ -1,7 +1,6 @@
 /*
  * Nanit Ground Drone firmware
- * Motors (DRV8833), servo, buzzer, line/US/light/MPU/IR sensors.
- * Control via USB Serial (desktop) and Serial3 (ESP-12F WiFi bridge).
+ * Motor control aligned with NanitLib Car example (MOTOR1/MOTOR2 + MOTOR_ENABLE).
  */
 
 #include <NanitLib.h>
@@ -27,6 +26,7 @@ void setup() {
 
   pinMode(PIN_BUZZER, OUTPUT);
   digitalWrite(PIN_BUZZER, LOW);
+  pinMode(MOTOR_FAIL, INPUT);
 
   motorsBegin();
   sensorsBegin();
@@ -38,7 +38,7 @@ void setup() {
   sensorsSetLineThreshold(g_cfg.lineTh);
   sensorsSetLightThreshold(g_cfg.lightTh);
 
-  delay(200);
+  delay(100);
   commandBroadcast(String("INFO,nanit-drone,") + FIRMWARE_VERSION);
   commandBroadcast("OK,READY");
 }
@@ -53,12 +53,15 @@ void loop() {
     digitalWrite(PIN_BUZZER, LOW);
   }
 
-  // Forward obstacle auto-stop while driving
-  if (g_cfg.usStopCm > 0 && (motorsLeft() > 0 || motorsRight() > 0)) {
-    int16_t d = sensorsReadUltrasonicCm();
-    if (d > 0 && d < g_cfg.usStopCm) {
-      motorsStop();
-      commandBroadcast("OK,US_STOP");
+  // US only when auto-stop is enabled — otherwise skip blocking pulseIn
+  if (g_cfg.usStopCm > 0) {
+    sensorsPollUltrasonic();
+    if (motorsLeft() > 0 || motorsRight() > 0) {
+      int16_t d = sensorsCachedUsCm();
+      if (d > 0 && d < g_cfg.usStopCm) {
+        motorsStop();
+        commandBroadcast("OK,US_STOP");
+      }
     }
   }
 

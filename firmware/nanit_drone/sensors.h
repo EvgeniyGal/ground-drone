@@ -21,6 +21,9 @@ void sensorsSetLineThreshold(int th);
 void sensorsSetLightThreshold(int th);
 int sensorsLineThreshold();
 int sensorsLightThreshold();
+bool sensorsMpuOk();
+int16_t sensorsCachedUsCm();
+void sensorsPollUltrasonic();          // non-blocking schedule helper
 bool sensorsReadMpu(SensorSnapshot &out);
-void sensorsReadAll(SensorSnapshot &out);
-int16_t sensorsReadUltrasonicCm();
+void sensorsReadFast(SensorSnapshot &out);  // no US wait — uses cache
+int16_t sensorsReadUltrasonicCm();     // blocking, short timeout

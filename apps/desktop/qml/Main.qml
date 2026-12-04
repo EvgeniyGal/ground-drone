@@ -15,10 +15,22 @@ ApplicationWindow {
 
     property int driveLeft: 0
     property int driveRight: 0
+    property bool driveDirty: false
 
     function sendDrive() {
-        if (drone.connected)
-            drone.setMotors(driveLeft, driveRight)
+        driveDirty = true
+    }
+
+    Timer {
+        interval: 50
+        running: true
+        repeat: true
+        onTriggered: {
+            if (driveDirty && drone.connected) {
+                driveDirty = false
+                drone.setMotors(driveLeft, driveRight)
+            }
+        }
     }
 
     header: ToolBar {

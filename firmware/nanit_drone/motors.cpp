@@ -1,6 +1,14 @@
 #include "motors.h"
 #include "config.h"
 
+/*
+ * Match NanitLib examples/web_remote_control/Car/Car.ino ApplyDrive():
+ *   LEFT  = MOTOR2 (P12_4=A, P12_3=B)
+ *   RIGHT = MOTOR1 (P1_4=A,  P1_3=B)
+ * Forward: A=LOW, PWM on B
+ * Reverse: PWM on A, B=LOW
+ */
+
 static int16_t g_left = 0;
 static int16_t g_right = 0;
 
@@ -10,35 +18,51 @@ static int16_t clamp255(int16_t v) {
   return v;
 }
 
-static void driveChannel(uint8_t inA, uint8_t inB, int16_t speed) {
+static void driveOne(uint8_t pinA, uint8_t pinB, int16_t speed) {
+  if (speed == 0) {
+    digitalWrite(pinA, LOW);
+    digitalWrite(pinB, LOW);
+    return;
+  }
+
   if (speed > 0) {
-    analogWrite(inA, speed);
-    digitalWrite(inB, LOW);
-  } else if (speed < 0) {
-    digitalWrite(inA, LOW);
-    analogWrite(inB, -speed);
+    // forward (Nanit Car convention)
+    digitalWrite(pinA, LOW);
+    analogWrite(pinB, (uint8_t)speed);
   } else {
-    digitalWrite(inA, LOW);
-    digitalWrite(inB, LOW);
+    // reverse
+    analogWrite(pinA, (uint8_t)(-speed));
+    digitalWrite(pinB, LOW);
   }
 }
 
 void motorsBegin() {
-  pinMode(PIN_DRV_IN1, OUTPUT);
-  pinMode(PIN_DRV_IN2, OUTPUT);
-  pinMode(PIN_DRV_IN3, OUTPUT);
-  pinMode(PIN_DRV_IN4, OUTPUT);
   pinMode(MOTOR_ENABLE, OUTPUT);
   digitalWrite(MOTOR_ENABLE, HIGH);
-  motorsStop();
+
+  pinMode(MOTOR1_A, OUTPUT);
+  pinMode(MOTOR1_B, OUTPUT);
+  pinMode(MOTOR2_A, OUTPUT);
+  pinMode(MOTOR2_B, OUTPUT);
+
+  digitalWrite(MOTOR1_A, LOW);
+  digitalWrite(MOTOR1_B, LOW);
+  digitalWrite(MOTOR2_A, LOW);
+  digitalWrite(MOTOR2_B, LOW);
+
+  g_left = 0;
+  g_right = 0;
 }
 
 void motorsSet(int16_t left, int16_t right) {
   g_left = clamp255(left);
   g_right = clamp255(right);
-  // Left → IN3/IN4, Right → IN1/IN2
-  driveChannel(PIN_DRV_IN3, PIN_DRV_IN4, g_left);
-  driveChannel(PIN_DRV_IN1, PIN_DRV_IN2, g_right);
+
+  // Keep enable asserted every command (some boards glitch it)
+  digitalWrite(MOTOR_ENABLE, HIGH);
+
+  driveOne(MOTOR2_A, MOTOR2_B, g_left);   // left
+  driveOne(MOTOR1_A, MOTOR1_B, g_right);  // right
 }
 
 void motorsStop() {

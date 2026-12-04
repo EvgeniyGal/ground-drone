@@ -105,7 +105,7 @@ private:
     QString m_statusText = QStringLiteral("Disconnected");
     QString m_lastReply;
     TelemetryFrame m_t;
-    int m_usStopCm = 15;
+    int m_usStopCm = 0;
     int m_lineTh = 512;
     int m_lightTh = 512;
     int m_telemMs = 100;
