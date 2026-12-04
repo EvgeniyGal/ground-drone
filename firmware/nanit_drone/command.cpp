@@ -15,9 +15,6 @@ static String g_usbBuf;
 static String g_espBuf;
 static char g_frame[96];
 
-// Serial3 TX can stall when ESP-12F is unpowered or TX/RX conflict.
-// HardwareSerial::println then fills the 64-byte buffer and blocks forever
-// inside write(), freezing motors + USB. Never wait on ESP_SERIAL.
 static void writeEspNonBlocking(const char *line) {
   while (*line) {
     if (ESP_SERIAL.availableForWrite() <= 0) return;
@@ -42,8 +39,13 @@ static void reply(Stream &io, const String &line) {
 
 static void setBuzzer(bool on) {
   g_buzzerOn = on;
-  digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
-  if (!on) g_buzzerUntil = 0;
+  if (on) {
+    tone(PIN_BUZZER, BUZZ_FREQ_HZ);
+  } else {
+    noTone(PIN_BUZZER);
+    digitalWrite(PIN_BUZZER, LOW);
+    g_buzzerUntil = 0;
+  }
 }
 
 static void emitDiag(Stream &io) {
@@ -59,21 +61,20 @@ static void emitDiag(Stream &io) {
   reply(io, g_frame);
 }
 
-static void motorsHardwareTest(Stream &io) {
-  // Full digital HIGH like Nanit_TEST — proves wiring without PWM
-  digitalWrite(MOTOR_ENABLE, HIGH);
-  digitalWrite(MOTOR1_A, HIGH);
-  digitalWrite(MOTOR1_B, LOW);
-  digitalWrite(MOTOR2_A, HIGH);
-  digitalWrite(MOTOR2_B, LOW);
-  reply(io, "OK,MOTORS_TEST,FWD_DIGITAL");
-  delay(400);
+static void motorsDigitalTest(Stream &io) {
+  motorsEnable(true);
   digitalWrite(MOTOR1_A, LOW);
   digitalWrite(MOTOR1_B, HIGH);
   digitalWrite(MOTOR2_A, LOW);
   digitalWrite(MOTOR2_B, HIGH);
-  reply(io, "OK,MOTORS_TEST,REV_DIGITAL");
-  delay(400);
+  reply(io, "OK,MOTORS_TEST,FWD");
+  delay(500);
+  digitalWrite(MOTOR1_A, HIGH);
+  digitalWrite(MOTOR1_B, LOW);
+  digitalWrite(MOTOR2_A, HIGH);
+  digitalWrite(MOTOR2_B, LOW);
+  reply(io, "OK,MOTORS_TEST,REV");
+  delay(500);
   motorsStop();
   reply(io, "OK,MOTORS_TEST,DONE");
 }
@@ -82,49 +83,27 @@ static void handleLine(Stream &io, DroneConfig &cfg, String line) {
   line.trim();
   if (line.length() == 0) return;
 
-  if (line.equalsIgnoreCase("PING")) {
-    reply(io, "PONG");
-    return;
-  }
+  if (line.equalsIgnoreCase("PING")) { reply(io, "PONG"); return; }
   if (line.equalsIgnoreCase("STOP")) {
-    motorsStop();
-    setBuzzer(false);
-    reply(io, "OK,STOP");
-    return;
+    motorsStop(); setBuzzer(false); reply(io, "OK,STOP"); return;
   }
-  if (line.equalsIgnoreCase("GET")) {
-    commandEmitTelemetry(io, cfg);
-    return;
-  }
+  if (line.equalsIgnoreCase("GET")) { commandEmitTelemetry(io, cfg); return; }
   if (line.equalsIgnoreCase("INFO")) {
-    reply(io, "INFO,nanit-drone," FIRMWARE_VERSION);
-    return;
+    reply(io, "INFO,nanit-drone," FIRMWARE_VERSION); return;
   }
-  if (line.equalsIgnoreCase("DIAG")) {
-    emitDiag(io);
-    return;
-  }
-  if (line.equalsIgnoreCase("MOTORS_TEST")) {
-    motorsHardwareTest(io);
-    return;
-  }
+  if (line.equalsIgnoreCase("DIAG")) { emitDiag(io); return; }
+  if (line.equalsIgnoreCase("MOTORS_TEST")) { motorsDigitalTest(io); return; }
 
   if (line.startsWith("M,") || line.startsWith("m,")) {
     int c1 = line.indexOf(',');
     int c2 = line.indexOf(',', c1 + 1);
-    if (c1 < 0 || c2 < 0) {
-      reply(io, "ERR,bad_args,M");
-      return;
-    }
+    if (c1 < 0 || c2 < 0) { reply(io, "ERR,bad_args,M"); return; }
     int16_t left = (int16_t)line.substring(c1 + 1, c2).toInt();
     int16_t right = (int16_t)line.substring(c2 + 1).toInt();
-
     if (cfg.usStopCm > 0) {
       int16_t d = sensorsCachedUsCm();
       if (d > 0 && d < cfg.usStopCm && (left > 0 || right > 0)) {
-        motorsStop();
-        reply(io, "OK,US_STOP");
-        return;
+        motorsStop(); reply(io, "OK,US_STOP"); return;
       }
     }
     motorsSet(left, right);
@@ -159,14 +138,10 @@ static void handleLine(Stream &io, DroneConfig &cfg, String line) {
   if (line.startsWith("CFG,") || line.startsWith("cfg,")) {
     int c1 = line.indexOf(',');
     int c2 = line.indexOf(',', c1 + 1);
-    if (c1 < 0 || c2 < 0) {
-      reply(io, "ERR,bad_args,CFG");
-      return;
-    }
+    if (c1 < 0 || c2 < 0) { reply(io, "ERR,bad_args,CFG"); return; }
     String key = line.substring(c1 + 1, c2);
     key.toUpperCase();
     long val = line.substring(c2 + 1).toInt();
-
     if (key == "US_STOP") {
       cfg.usStopCm = (int16_t)constrain(val, 0, 200);
       snprintf(g_frame, sizeof(g_frame), "CFG,US_STOP,%d", (int)cfg.usStopCm);
@@ -232,7 +207,6 @@ static void fillTelemetry(const DroneConfig &cfg) {
   SensorSnapshot s;
   sensorsReadFast(s);
   if (!cfg.irEnabled) s.ir = 0;
-
   snprintf(g_frame, sizeof(g_frame),
            "T,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u,%d,%d",
            (int)s.usCm,

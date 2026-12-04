@@ -16,8 +16,8 @@ Desktop (USB Serial) ──► Nanit ──Serial3──► ESP-12F SoftAP/TCP �
 | Line sensor RIGHT | `P6_2` A0, `P11_3` D0 | |
 | ESP-12F | `P11_1` TX → ESP RX, `P11_2` RX ← ESP TX | `Serial3`, 115200; share GND; **3.3 V only** |
 | Servo MG90S | `P1_2` | signal |
-| DRV8833 | `P1_4` IN1, `P1_3` IN2, `P12_4` IN3, `P12_3` IN4 | Left motors ‖ on OUT3/4, right ‖ on OUT1/2 |
-| Buzzer | `P12_2` | |
+| Motors (built-in driver) | Port 1 `P1_4`/`P1_3` (right), Port 12 `P12_4`/`P12_3` (left) | These pins are **driver outputs** (battery V). Enable with `MOTOR_ENABLE` (pin 40). No external DRV8833 on these pins. |
+| Buzzer (passive) | `P12_2` | Driven with `tone()` |
 | HC-SR04 | `P6_1` Trig, `P6_4` Echo | |
 | Photoresistor | `P1_1` A0, `P12_1` D0 | |
 | MPU6050 | `P9_1` SCL, `P9_2` SDA | I2C `0x68` |
