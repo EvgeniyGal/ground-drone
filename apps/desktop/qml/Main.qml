@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Controls.Material
+import "components"
 
 ApplicationWindow {
     id: root
@@ -16,6 +17,76 @@ ApplicationWindow {
     property int driveLeft: 0
     property int driveRight: 0
     property bool driveDirty: false
+
+    // --- Telemetry visualization buffers ---
+    property int historySize: 160
+    property var usHist: []
+    property var lineHist: []
+    property var lightHist: []
+    property var tempHist: []
+    property var motorLHist: []
+    property var motorRHist: []
+    property var accelMagHist: []
+
+    ListModel { id: telemetryModel }
+
+    function pushHist(arr, v) {
+        arr.push(v)
+        if (arr.length > historySize)
+            arr.shift()
+    }
+
+    function initIfNeeded() {
+        if (usHist.length === 0) {
+            usHist = []
+            lineHist = []
+            lightHist = []
+            tempHist = []
+            motorLHist = []
+            motorRHist = []
+            accelMagHist = []
+        }
+    }
+
+    Connections {
+        target: drone
+        function onTelemetryChanged() {
+            initIfNeeded()
+
+            pushHist(usHist, drone.usCm < 0 ? null : drone.usCm)
+            pushHist(lineHist, (drone.lineLA + drone.lineRA) / 2)
+            pushHist(lightHist, drone.lightA)
+            pushHist(tempHist, drone.tempC)
+            pushHist(motorLHist, drone.motorL)
+            pushHist(motorRHist, drone.motorR)
+
+            const mag = Math.sqrt(drone.ax * drone.ax + drone.ay * drone.ay + drone.az * drone.az)
+            pushHist(accelMagHist, mag)
+
+            // Mutating JS arrays doesn't always trigger QML change notifications.
+            // Force a new array reference so Canvas charts repaint.
+            usHist = usHist.slice()
+            lineHist = lineHist.slice()
+            lightHist = lightHist.slice()
+            tempHist = tempHist.slice()
+            motorLHist = motorLHist.slice()
+            motorRHist = motorRHist.slice()
+            accelMagHist = accelMagHist.slice()
+
+            telemetryModel.append({
+                us: drone.usCm,
+                lineLD: drone.lineLD,
+                lineRD: drone.lineRD,
+                lightD: drone.lightD,
+                ir: drone.ir,
+                motorL: drone.motorL,
+                motorR: drone.motorR,
+                tempC: drone.tempC
+            })
+            if (telemetryModel.count > 120)
+                telemetryModel.remove(0)
+        }
+    }
 
     function sendDrive() {
         driveDirty = true
@@ -300,6 +371,90 @@ ApplicationWindow {
 
                     Label { text: qsTr("MPU temp"); font.bold: true }
                     Label { text: drone.tempC.toFixed(1) + " °C"; Layout.columnSpan: 3 }
+                }
+            }
+
+            GroupBox {
+                title: qsTr("Live Charts / Radar / Data")
+                Layout.fillWidth: true
+
+                GridLayout {
+                    anchors.fill: parent
+                    columns: 2
+                    columnSpacing: 16
+                    rowSpacing: 16
+
+                    TimeSeriesChart {
+                        Layout.columnSpan: 1
+                        title: qsTr("Distance (cm)")
+                        values: usHist
+                        minValue: 0
+                        maxValue: 200
+                        lineColor: "#7cfc9a"
+                    }
+
+                    TimeSeriesChart {
+                        title: qsTr("MPU Temp (°C)")
+                        values: tempHist
+                        minValue: 0
+                        maxValue: 60
+                        lineColor: "#c5cae9"
+                    }
+
+                    TimeSeriesChart {
+                        title: qsTr("Line avg (A0)")
+                        values: lineHist
+                        minValue: 0
+                        maxValue: 1023
+                        lineColor: "#00e5ff"
+                    }
+
+                    TimeSeriesChart {
+                        title: qsTr("Photoresistor (A0)")
+                        values: lightHist
+                        minValue: 0
+                        maxValue: 1023
+                        lineColor: "#ffd54f"
+                    }
+
+                    TimeSeriesChart {
+                        title: qsTr("Motor L speed")
+                        values: motorLHist
+                        minValue: -255
+                        maxValue: 255
+                        lineColor: "#42a5f5"
+                    }
+
+                    TimeSeriesChart {
+                        title: qsTr("Motor R speed")
+                        values: motorRHist
+                        minValue: -255
+                        maxValue: 255
+                        lineColor: "#ff6d00"
+                    }
+
+                    TimeSeriesChart {
+                        title: qsTr("Accel magnitude")
+                        values: accelMagHist
+                        minValue: 0
+                        maxValue: 40000
+                        lineColor: "#26A69A"
+                        Layout.columnSpan: 2
+                    }
+
+                    Radar3Axis {
+                        title: qsTr("MPU axis radar (|ax|/|ay|/|az|)")
+                        a0: drone.ax
+                        a1: drone.ay
+                        a2: drone.az
+                        Layout.columnSpan: 1
+                    }
+
+                    TelemetryLog {
+                        title: qsTr("Telemetry (last frames)")
+                        model: telemetryModel
+                        Layout.columnSpan: 1
+                    }
                 }
             }
 

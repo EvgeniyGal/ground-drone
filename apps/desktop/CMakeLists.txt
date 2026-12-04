@@ -8,7 +8,7 @@ set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick SerialPort QuickControls2)
 
-qt_add_executable(GroundDroneDesktop
+qt_add_executable(GroundDroneDesktop WIN32
     src/main.cpp
     src/SerialLink.cpp
     src/SerialLink.h
@@ -20,6 +20,9 @@ qt_add_executable(GroundDroneDesktop
 )
 
 target_include_directories(GroundDroneDesktop PRIVATE src ../shared)
+
+# Prevent an extra console window ("black window") on Windows.
+set_target_properties(GroundDroneDesktop PROPERTIES WIN32_EXECUTABLE TRUE)
 
 target_link_libraries(GroundDroneDesktop PRIVATE
     Qt6::Core
