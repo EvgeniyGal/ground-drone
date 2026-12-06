@@ -1,20 +1,62 @@
+# Build directories (anywhere in the repo)
 build/
+build-*/
+**/build/
+**/build-*/
+android-build/
+**/android-build/
 cmake-build-*/
+out/
+debug/
+release/
+
+# CMake / Ninja
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+build.ninja
+.ninja_deps
+.ninja_log
+.ninja_lock
+compile_commands.json
+CMakeLists.txt.user*
+*.cmake.user
+
+# Qt / MOC / RCC generated
 *.user
 *.autosave
-.DS_Store
-.vs/
-.idea/
-*.apk
-*.aab
-android-build/
-CMakeLists.txt.user*
-**/Makefile*
 **/moc_*
 **/qrc_*
 **/ui_*
+**/Makefile*
+*_autogen/
+
+# Compiled artifacts
 *.o
 *.obj
+*.so
+*.a
+*.lib
+*.dll
+*.dylib
 *.exe
-debug/
-release/
+*.apk
+*.aab
+*.idsig
+
+# Android / Gradle / signing
+.gradle/
+local.properties
+*.keystore
+*.jks
+
+# IDE / OS
+.DS_Store
+.vs/
+.idea/
+*.swp
+*~
+
+# Installer / tool logs
+aqtinstall.log
+*.log
