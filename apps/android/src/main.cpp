@@ -4,12 +4,14 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickStyle>
 
 int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
     app.setOrganizationName(QStringLiteral("Nanit"));
     app.setApplicationName(QStringLiteral("GroundDrone"));
+    QQuickStyle::setStyle(QStringLiteral("Material"));
 
     TcpLink link;
     DroneController drone;
